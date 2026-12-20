@@ -1,0 +1,51 @@
+name: agentfw
+on:
+  workflow_dispatch:
+    inputs:
+      build_run: { description: "Run id of build-rattle", required: true }
+      release: { description: "Publish a release (true/false)", required: false, default: "false" }
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions: { actions: read, contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - uses: actions/download-artifact@v4
+        with:
+          name: rattle-compiler
+          path: rattle/build
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
+      - run: chmod +x rattle/build/rattle
+      - name: Install bazelisk
+        run: sudo curl -fsSL -o /usr/local/bin/bazel https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64 && sudo chmod +x /usr/local/bin/bazel
+      - name: Open goals (dev run)
+        working-directory: rattle
+        run: bazel run //agentfw/guard:guard.dev 2>&1 | tee ../goals.log || true
+      - name: Verify and build (fails unless every proof checks)
+        working-directory: rattle
+        run: |
+          set -o pipefail
+          bazel build //agentfw/guard //agentfw/core:agent-firewall-core 2>&1 | tee ../verify.log
+          cp -L bazel-bin/agentfw/core/agent-firewall-core ../agent-firewall-core-linux-x86_64
+      - name: Smoke test
+        run: |
+          B=./agent-firewall-core-linux-x86_64
+          printf 'W\0/home/u/app\0/home/u/app/src/a.js' | $B; test $? -eq 0
+          printf 'W\0/home/u/app\0/home/u/app/../../etc/x' | $B; test $? -eq 1
+          printf 'R\0/home/u/app\0/home/u/.ssh/id_rsa' | $B; test $? -eq 1
+          printf 'R\0/home/u/app\0/home/u/app/.env' | $B; test $? -eq 1
+          echo smoke ok
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentfw
+          path: |
+            *.log
+            agent-firewall-core-linux-x86_64
+      - if: inputs.release == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "agentfw-$(date +%Y%m%d-%H%M)" agent-firewall-core-linux-x86_64 verify.log --title "agent-firewall core (Rattle, verified)" --notes "Built and proof-checked by Rattle in this run."
