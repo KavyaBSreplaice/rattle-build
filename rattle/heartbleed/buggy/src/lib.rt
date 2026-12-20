@@ -1,0 +1,19 @@
+#![targets("x86_64-linux")]
+
+// TLS heartbeat (RFC 6520). A request is: [type: 1 byte][payload_length: 2 bytes][payload].
+// The server must echo back exactly payload_length bytes of payload.
+#[total]
+pub fn heartbeat_response(record: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    if record.len() < 3 {
+        return out;
+    }
+    let claimed = (record[1] as usize) * 256 + (record[2] as usize);
+    // THE BUG (OpenSSL, 2014): no check that claimed length <= what was actually sent.
+    let mut i = 0;
+    while i < claimed {
+        out.push(record[3 + i]);
+        i += 1;
+    }
+    out
+}

@@ -1,0 +1,33 @@
+name: verify-heartbleed
+on:
+  workflow_dispatch:
+    inputs:
+      build_run: { description: "Run id of build-rattle", required: true }
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions: { actions: read, contents: read }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc; grep -c avx2 /proc/cpuinfo
+      - uses: actions/download-artifact@v4
+        with:
+          name: rattle-compiler
+          path: rattle/build
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
+      - run: chmod +x rattle/build/rattle
+      - name: Install bazelisk
+        run: sudo curl -fsSL -o /usr/local/bin/bazel https://github.com/bazelbuild/bazelisk/releases/latest/download/bazelisk-linux-amd64 && sudo chmod +x /usr/local/bin/bazel
+      - name: Verify FIXED heartbeat
+        working-directory: rattle
+        run: bazel build //heartbleed/fixed 2>&1 | tee ../fixed.log
+      - name: Verify BUGGY heartbeat (expected to be rejected)
+        if: always()
+        working-directory: rattle
+        run: bazel build //heartbleed/buggy 2>&1 | tee ../buggy.log; echo "exit=${PIPESTATUS[0]}" | tee -a ../buggy.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: proof-logs, path: "*.log" }
