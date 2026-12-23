@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       build_run: { description: "Run id of build-rattle", required: true }
+      build_repo: { description: "Repo holding that run", required: false, default: "" }
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -17,6 +18,7 @@ jobs:
           name: rattle-compiler
           path: rattle/build
           run-id: ${{ inputs.build_run }}
+          repository: ${{ inputs.build_repo || github.repository }}
           github-token: ${{ github.token }}
       - run: chmod +x rattle/build/rattle
       - name: Install bazelisk
@@ -27,7 +29,8 @@ jobs:
       - name: Verify BUGGY heartbeat (expected to be rejected)
         if: always()
         working-directory: rattle
-        run: bazel build //heartbleed/buggy 2>&1 | tee ../buggy.log; echo "exit=${PIPESTATUS[0]}" | tee -a ../buggy.log
+        shell: bash {0}
+        run: bazel build //heartbleed/buggy > ../buggy.log 2>&1; echo "exit=$?" >> ../buggy.log; tail -60 ../buggy.log
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: proof-logs, path: "*.log" }
